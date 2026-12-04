@@ -59,6 +59,7 @@ class App extends Component {
       showDownloadLinks: false,
       compileMessages: '',
       diagnosticPostResult: '',
+      diagnosticRunning: false,
       features: {},
       network: {},
       version: {},
@@ -122,6 +123,38 @@ class App extends Component {
       });
   };
 
+  testDiagnosticMatrix = async () => {
+    this.setState({ diagnosticPostResult: 'Ejecutando pruebas sin compilar...', diagnosticRunning: true });
+    const version = { version: 'development' };
+    const features = { USE_I2C: true, USE_SPI: true };
+    const tests = [
+      ['A0: control', '/api/v1/diagnostic-post', {}],
+      ['A: ruta compile, JSON vacío', '/api/v1/compile', {}],
+      ['B: versión ficticia', '/api/v1/diagnostic-post', { version }],
+      ['C: versión y funciones ficticias', '/api/v1/diagnostic-post', { version, features }],
+      ['D: parámetros de ejemplo', '/api/v1/diagnostic-post', { version, features, customParams: '#define USE_I2C\n#define USE_SPI' }],
+      ['E: red ficticia', '/api/v1/diagnostic-post', { version, features, customParams: '#define USE_I2C\n#define USE_SPI', network: { ssid: 'TEST_ONLY', password: 'TEST_ONLY' } }],
+    ];
+    const results = [];
+    try {
+      for (const [label, url, payload] of tests) {
+        try {
+          const body = JSON.stringify(payload);
+          const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+          const contentType = res.headers.get('content-type') || '';
+          const ray = res.headers.get('cf-ray') || 'no disponible';
+          const response = await res.text();
+          results.push(label + ': HTTP ' + res.status + ' | ' + new Blob([body]).size + ' bytes | ' + contentType + ' | CF-Ray: ' + ray + (contentType.includes('application/json') ? ' | ' + response.slice(0, 500) : ''));
+        } catch (error) {
+          results.push(label + ': ' + error.message);
+        }
+        this.setState({ diagnosticPostResult: results.join('\n\n') });
+      }
+    } finally {
+      this.setState({ diagnosticRunning: false });
+    }
+  };
+
   handleCompile = (data) => {
     const uri = '/api/v1/compile';
 
@@ -134,7 +167,7 @@ class App extends Component {
         ...data,
       },
       () => {
-        const { compiling, showMessageBox, message, activeStep, tags, compileMessages, ...postData } = this.state;
+        const { compiling, showMessageBox, message, activeStep, tags, compileMessages, diagnosticPostResult, diagnosticRunning, ...postData } = this.state;
 
         this.setState({ compileMessages: 'DIAGNÓSTICO: botón ejecutado. Preparando POST /api/v1/compile...\\n' });
 
@@ -241,8 +274,11 @@ class App extends Component {
               {showMessageBox && <MessageBox {...this.props} compileMessages={compileMessages} />}
               {activeStep === 4 && (
                 <div style={{ margin: '16px 24px', padding: '12px', border: '1px solid #999', borderRadius: '4px' }}>
-                  <button type='button' onClick={this.testDiagnosticPost}>
+                  <button type='button' disabled={this.state.diagnosticRunning} onClick={this.testDiagnosticPost}>
                     Probar POST sin compilar
+                  </button>
+                  <button type='button' disabled={this.state.diagnosticRunning || compiling} onClick={this.testDiagnosticMatrix}>
+                    Ejecutar fase 2 de diagnóstico
                   </button>
                   {this.state.diagnosticPostResult && (
                     <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: '12px' }}>
