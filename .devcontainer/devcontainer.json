@@ -5,7 +5,7 @@
     "context": ".."
   },
   "remoteUser": "node",
-  "overrideCommand": true,
+  "overrideCommand": false,
   "forwardPorts": [
     3000
   ],
@@ -14,6 +14,5 @@
       "label": "TasmoCompiler",
       "onAutoForward": "notify"
     }
-  },
-  "postStartCommand": "cd /tasmocompiler && (nohup node server/app.js > /tmp/tasmocompiler.log 2>&1 < /dev/null &)"
+  }
 }
