@@ -58,8 +58,6 @@ class App extends Component {
       showMessageBox: false,
       showDownloadLinks: false,
       compileMessages: '',
-      diagnosticPostResult: '',
-      diagnosticRunning: false,
       features: {},
       network: {},
       version: {},
@@ -109,128 +107,6 @@ class App extends Component {
     }));
   };
 
-  testDiagnosticPost = () => {
-    this.setState({ diagnosticPostResult: 'Enviando POST de prueba (no inicia compilación)...' });
-    fetch('/api/v1/diagnostic-post', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ probe: 'render-cloudflare-post', timestamp: new Date().toISOString() }),
-    })
-      .then(async (res) => {
-        const body = await res.text();
-        this.setState({
-          diagnosticPostResult: `HTTP ${res.status} ${res.statusText}\\nURL: ${res.url}\\nContent-Type: ${res.headers.get('content-type') || '(sin dato)'}\\nCF-Ray: ${res.headers.get('cf-ray') || '(no expuesto al navegador)'}\\nRespuesta:\\n${body.slice(0, 2000)}`,
-        });
-      })
-      .catch((error) => {
-        this.setState({ diagnosticPostResult: `Error: ${error.name}: ${error.message}` });
-      });
-  };
-
-  testDiagnosticMatrix = async () => {
-    this.setState({ diagnosticPostResult: 'Ejecutando pruebas sin compilar...', diagnosticRunning: true });
-    const version = { version: 'development' };
-    const features = { USE_I2C: true, USE_SPI: true };
-    const tests = [
-      ['A0: control', '/api/v1/diagnostic-post', {}],
-      ['A: ruta compile, JSON vacío', '/api/v1/compile', {}],
-      ['B: versión ficticia', '/api/v1/diagnostic-post', { version }],
-      ['C: versión y funciones ficticias', '/api/v1/diagnostic-post', { version, features }],
-      ['D: parámetros de ejemplo', '/api/v1/diagnostic-post', { version, features, customParams: '#define USE_I2C\n#define USE_SPI' }],
-      ['E: red ficticia', '/api/v1/diagnostic-post', { version, features, customParams: '#define USE_I2C\n#define USE_SPI', network: { ssid: 'TEST_ONLY', password: 'TEST_ONLY' } }],
-    ];
-    const results = [];
-    try {
-      for (const [label, url, payload] of tests) {
-        try {
-          const body = JSON.stringify(payload);
-          const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
-          const contentType = res.headers.get('content-type') || '';
-          const ray = res.headers.get('cf-ray') || 'no disponible';
-          const response = await res.text();
-          results.push(label + ': HTTP ' + res.status + ' | ' + new Blob([body]).size + ' bytes | ' + contentType + ' | CF-Ray: ' + ray + (contentType.includes('application/json') ? ' | ' + response.slice(0, 500) : ''));
-        } catch (error) {
-          results.push(label + ': ' + error.message);
-        }
-        this.setState({ diagnosticPostResult: results.join('\n\n') });
-      }
-    } finally {
-      this.setState({ diagnosticRunning: false });
-    }
-  };
-
-  testDiagnosticReal = async () => {
-    if (!window.confirm('Usa únicamente datos ficticios en todos los campos, incluidos parámetros personalizados y opciones de funciones. ¿Confirmas que no contienen datos privados?')) return;
-    const selected = this.versionStep && this.versionStep.state;
-    if (!selected) {
-      this.setState({ diagnosticPostResult: 'No se pudo leer la versión seleccionada.' });
-      return;
-    }
-    const { compiling, showMessageBox, message, activeStep, tags, compileMessages, diagnosticPostResult, diagnosticRunning, ...rest } = this.state;
-    const original = { ...rest, version: selected, showDownloadLinks: false };
-    const { version, features, customParams, network } = original;
-    const safeNetwork = {
-      STA_SSID1: 'TEST_ONLY', STA_PASS1: 'TEST_ONLY',
-      WIFI_IP_ADDRESS: '192.0.2.10', WIFI_SUBNETMASK: '255.255.255.0',
-      WIFI_GATEWAY: '192.0.2.1', WIFI_DNS: '192.0.2.53',
-      showPassword: false, staticIPEnabled: Boolean(network.staticIPEnabled),
-    };
-    const tests = [
-      ['G: versión', { version }],
-      ['H: funciones', { version, features }],
-      ['I: parámetros', { version, features, customParams }],
-      ['J: configuración de prueba', { ...original, network: safeNetwork }],
-    ];
-    const results = ['F: tamaño original local: ' + new Blob([JSON.stringify(original)]).size + ' bytes (no enviado)'];
-    this.setState({ diagnosticRunning: true, diagnosticPostResult: results.join('\n') });
-    try {
-      for (const [label, payload] of tests) {
-        try {
-          const body = JSON.stringify(payload);
-          const res = await fetch('/api/v1/diagnostic-post', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
-          await res.text();
-          results.push(label + ': HTTP ' + res.status + ' | ' + new Blob([body]).size + ' bytes | ' + (res.headers.get('content-type') || '') + ' | CF-Ray: ' + (res.headers.get('cf-ray') || 'no disponible'));
-          if (res.status === 403) {
-            results.push('Prueba detenida ante el bloqueo; consultar a Render con el CF-Ray.');
-            break;
-          }
-        } catch (error) {
-          results.push(label + ': ' + error.message);
-          break;
-        }
-        this.setState({ diagnosticPostResult: results.join('\n\n') });
-      }
-    } finally {
-      this.setState({ diagnosticRunning: false, diagnosticPostResult: results.join('\n\n') });
-    }
-  };
-
-  testDiagnosticSize = async () => {
-    this.setState({ diagnosticRunning: true, diagnosticPostResult: 'Probando tamaños con JSON neutro...' });
-    const results = [];
-    try {
-      for (const size of [1024, 2048, 4096, 4274, 4521]) {
-        const overhead = new Blob([JSON.stringify({ probe: '' })]).size;
-        const body = JSON.stringify({ probe: 'a'.repeat(size - overhead) });
-        try {
-          const res = await fetch('/api/v1/diagnostic-post', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
-          await res.text();
-          results.push(new Blob([body]).size + ' bytes | HTTP ' + res.status + ' | ' + (res.headers.get('content-type') || '') + ' | CF-Ray: ' + (res.headers.get('cf-ray') || 'no disponible'));
-          if (!res.ok) {
-            results.push('Prueba detenida ante respuesta no exitosa.');
-            break;
-          }
-        } catch (error) {
-          results.push(size + ' bytes: ' + error.message);
-          break;
-        }
-        this.setState({ diagnosticPostResult: results.join('\n\n') });
-      }
-    } finally {
-      this.setState({ diagnosticRunning: false, diagnosticPostResult: results.join('\n\n') });
-    }
-  };
-
   handleCompile = (data) => {
     const uri = '/api/v1/compile';
     if (this.state.compiling) return;
@@ -245,68 +121,26 @@ class App extends Component {
         ...data,
       },
       () => {
-        const { compiling, showMessageBox, message, activeStep, tags, compileMessages, diagnosticPostResult, diagnosticRunning, ...postData } = this.state;
+        const { compiling, showMessageBox, message, activeStep, tags, compileMessages, ...postData } = this.state;
 
-        this.setState({ compileMessages: 'DIAGNÓSTICO: botón ejecutado. Preparando POST /api/v1/compile...\\n' });
-
-        try {
-          const requestUrl = new URL(uri, window.location.href).href;
-          this.setState((state) => ({
-            compileMessages: `${state.compileMessages}DIAGNÓSTICO: URL solicitada: ${requestUrl}\\n`,
-          }));
-
-          fetch(uri, {
-            method: 'POST',
-            body: JSON.stringify({ ...postData, buildId: this.buildId }),
-            headers: { 'Content-Type': 'application/json' },
+        fetch(uri, {
+          method: 'POST',
+          body: JSON.stringify({ ...postData, buildId: this.buildId }),
+          headers: { 'Content-Type': 'application/json' },
+        })
+          .then(async (res) => {
+            const json = await res.json();
+            if (!res.ok || !json.ok) {
+              throw new Error(json.message || `HTTP ${res.status}`);
+            }
+            this.socket.emit('compile:subscribe', this.buildId);
           })
-            .then((res) => {
-              const contentType = res.headers.get('content-type') || '(sin content-type)';
-              return res.text().then((body) => {
-                this.setState((state) => ({
-                  compileMessages: `${state.compileMessages}DIAGNÓSTICO: respuesta HTTP ${res.status} ${res.statusText}.\\nURL de respuesta: ${res.url}\\nContent-Type: ${contentType}\\nCabeceras de respuesta:\\n${Array.from(res.headers.entries()).map(([key, value]) => `${key}: ${value}`).join('\\n')}\\nCuerpo inicial (máx. 500 caracteres):\\n${body.slice(0, 500)}\\nCuerpo final (últimos 2500 caracteres):\\n${body.slice(-2500)}\\n`,
-                }));
-
-                let json;
-                try {
-                  json = JSON.parse(body);
-                } catch (error) {
-                  this.setState((state) => ({
-                    compileMessages: `${state.compileMessages}DIAGNÓSTICO: la respuesta no es JSON válido.\\n`,
-                    compiling: false,
-                  }));
-                  return null;
-                }
-                return json;
-              });
-            })
-            .then((json) => {
-              if (!json) return;
-              this.setState((state) => ({
-                compileMessages: `${state.compileMessages}DIAGNÓSTICO: JSON recibido (ok=${json.ok}).\\n`,
-              }));
-              if (json.ok) {
-                this.socket.emit('compile:subscribe', this.buildId);
-              }
-              if (!json.ok) {
-                this.setState((state) => ({
-                  compileMessages: `${state.compileMessages}${json.message}\\n`,
-                  compiling: false,
-                }));
-              }
-            })
-            .catch((error) => {
-              this.setState((state) => ({
-                compileMessages: `${state.compileMessages}DIAGNÓSTICO: error en petición/respuesta: ${error.name}: ${error.message}\\n`,
-                compiling: false,
-              }));
-            });
-        } catch (error) {
-          this.setState((state) => ({
-            compileMessages: `${state.compileMessages}DIAGNÓSTICO: excepción al iniciar fetch: ${error.name}: ${error.message}\\n`,
-            compiling: false,
-          }));
-        }
+          .catch((error) => {
+            this.setState((state) => ({
+              compileMessages: state.compileMessages + error.message + '\n',
+              compiling: false,
+            }));
+          });
       }
     );
   };
@@ -344,7 +178,6 @@ class App extends Component {
                 <FeaturesStep {...this.props} {...bnHandlersProps} key={3} />
                 <CustomParametersStep {...this.props} {...bnHandlersProps} pstate={other} key={4} />
                 <VersionStep
-                  ref={(step) => { this.versionStep = step; }}
                   {...this.props}
                   repoTags={tags}
                   backHandler={this.handleBack}
@@ -354,27 +187,6 @@ class App extends Component {
                 />
               </Stepper>
               {showMessageBox && <MessageBox {...this.props} compileMessages={compileMessages} />}
-              {activeStep === 4 && (
-                <div style={{ margin: '16px 24px', padding: '12px', border: '1px solid #999', borderRadius: '4px' }}>
-                  <button type='button' disabled={this.state.diagnosticRunning} onClick={this.testDiagnosticPost}>
-                    Probar POST sin compilar
-                  </button>
-                  <button type='button' disabled={this.state.diagnosticRunning || compiling} onClick={this.testDiagnosticMatrix}>
-                    Ejecutar fase 2 de diagnóstico
-                  </button>
-                  <button type='button' disabled={this.state.diagnosticRunning || compiling} onClick={this.testDiagnosticReal}>
-                    Ejecutar fase 3 (solo datos ficticios)
-                  </button>
-                  <button type='button' disabled={this.state.diagnosticRunning || compiling} onClick={this.testDiagnosticSize}>
-                    Ejecutar fase 4 (control de tamaño)
-                  </button>
-                  {this.state.diagnosticPostResult && (
-                    <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: '12px' }}>
-                      {this.state.diagnosticPostResult}
-                    </pre>
-                  )}
-                </div>
-              )}
               {showDownloadLinks && <DownloadLinks {...this.props} features={other.features} />}
             </div>
           </IntlProvider>
