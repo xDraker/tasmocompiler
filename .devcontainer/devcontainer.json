@@ -1,0 +1,19 @@
+{
+  "name": "TasmoCompiler",
+  "build": {
+    "dockerfile": "../Dockerfile",
+    "context": ".."
+  },
+  "remoteUser": "node",
+  "overrideCommand": true,
+  "forwardPorts": [
+    3000
+  ],
+  "portsAttributes": {
+    "3000": {
+      "label": "TasmoCompiler",
+      "onAutoForward": "notify"
+    }
+  },
+  "postStartCommand": "cd /tasmocompiler && (nohup node server/app.js > /tmp/tasmocompiler.log 2>&1 < /dev/null &)"
+}
