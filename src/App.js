@@ -155,6 +155,52 @@ class App extends Component {
     }
   };
 
+  testDiagnosticReal = async () => {
+    if (!window.confirm('Usa únicamente datos ficticios en todos los campos, incluidos parámetros personalizados y opciones de funciones. ¿Confirmas que no contienen datos privados?')) return;
+    const selected = this.versionStep && this.versionStep.state;
+    if (!selected) {
+      this.setState({ diagnosticPostResult: 'No se pudo leer la versión seleccionada.' });
+      return;
+    }
+    const { compiling, showMessageBox, message, activeStep, tags, compileMessages, diagnosticPostResult, diagnosticRunning, ...rest } = this.state;
+    const original = { ...rest, version: selected, showDownloadLinks: false };
+    const { version, features, customParams, network } = original;
+    const safeNetwork = {
+      STA_SSID1: 'TEST_ONLY', STA_PASS1: 'TEST_ONLY',
+      WIFI_IP_ADDRESS: '192.0.2.10', WIFI_SUBNETMASK: '255.255.255.0',
+      WIFI_GATEWAY: '192.0.2.1', WIFI_DNS: '192.0.2.53',
+      showPassword: false, staticIPEnabled: Boolean(network.staticIPEnabled),
+    };
+    const tests = [
+      ['G: versión', { version }],
+      ['H: funciones', { version, features }],
+      ['I: parámetros', { version, features, customParams }],
+      ['J: configuración de prueba', { ...original, network: safeNetwork }],
+    ];
+    const results = ['F: tamaño original local: ' + new Blob([JSON.stringify(original)]).size + ' bytes (no enviado)'];
+    this.setState({ diagnosticRunning: true, diagnosticPostResult: results.join('\n') });
+    try {
+      for (const [label, payload] of tests) {
+        try {
+          const body = JSON.stringify(payload);
+          const res = await fetch('/api/v1/diagnostic-post', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+          await res.text();
+          results.push(label + ': HTTP ' + res.status + ' | ' + new Blob([body]).size + ' bytes | ' + (res.headers.get('content-type') || '') + ' | CF-Ray: ' + (res.headers.get('cf-ray') || 'no disponible'));
+          if (res.status === 403) {
+            results.push('Prueba detenida ante el bloqueo; consultar a Render con el CF-Ray.');
+            break;
+          }
+        } catch (error) {
+          results.push(label + ': ' + error.message);
+          break;
+        }
+        this.setState({ diagnosticPostResult: results.join('\n\n') });
+      }
+    } finally {
+      this.setState({ diagnosticRunning: false, diagnosticPostResult: results.join('\n\n') });
+    }
+  };
+
   handleCompile = (data) => {
     const uri = '/api/v1/compile';
 
@@ -263,6 +309,7 @@ class App extends Component {
                 <FeaturesStep {...this.props} {...bnHandlersProps} key={3} />
                 <CustomParametersStep {...this.props} {...bnHandlersProps} pstate={other} key={4} />
                 <VersionStep
+                  ref={(step) => { this.versionStep = step; }}
                   {...this.props}
                   repoTags={tags}
                   backHandler={this.handleBack}
@@ -279,6 +326,9 @@ class App extends Component {
                   </button>
                   <button type='button' disabled={this.state.diagnosticRunning || compiling} onClick={this.testDiagnosticMatrix}>
                     Ejecutar fase 2 de diagnóstico
+                  </button>
+                  <button type='button' disabled={this.state.diagnosticRunning || compiling} onClick={this.testDiagnosticReal}>
+                    Ejecutar fase 3 (solo datos ficticios)
                   </button>
                   {this.state.diagnosticPostResult && (
                     <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: '12px' }}>
