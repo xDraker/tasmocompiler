@@ -73,20 +73,24 @@ class App extends Component {
   }
 
   componentDidMount() {
-    const socket = io();
-    socket.on('message', (data) => {
-      this.setState((state) => {
-        let newMessages = state.compileMessages;
-        newMessages = `${newMessages}${data}`;
-        return { compileMessages: newMessages };
+    this.socket = io();
+    this.socket.on('connect', () => {
+      if (this.buildId) this.socket.emit('compile:subscribe', this.buildId);
+    });
+    this.socket.on('compile:state', (data) => {
+      if (data.id !== this.buildId) return;
+      this.setState({
+        compileMessages: data.log,
+        compiling: data.running,
+        showDownloadLinks: !data.running && Boolean(data.result && data.result.ok),
       });
     });
 
-    socket.on('finished', (data) => {
-      this.setState({ compiling: false, showDownloadLinks: data.ok });
-    });
-
     this.changeLanguage(this.state.tcGUILanguage);
+  }
+
+  componentWillUnmount() {
+    if (this.socket) this.socket.disconnect();
   }
 
   handleNext = (data) => {
@@ -229,6 +233,8 @@ class App extends Component {
 
   handleCompile = (data) => {
     const uri = '/api/v1/compile';
+    if (this.state.compiling) return;
+    this.buildId = Array.from(window.crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('');
 
     this.setState(
       {
@@ -251,7 +257,7 @@ class App extends Component {
 
           fetch(uri, {
             method: 'POST',
-            body: JSON.stringify(postData),
+            body: JSON.stringify({ ...postData, buildId: this.buildId }),
             headers: { 'Content-Type': 'application/json' },
           })
             .then((res) => {
@@ -279,6 +285,9 @@ class App extends Component {
               this.setState((state) => ({
                 compileMessages: `${state.compileMessages}DIAGNÓSTICO: JSON recibido (ok=${json.ok}).\\n`,
               }));
+              if (json.ok) {
+                this.socket.emit('compile:subscribe', this.buildId);
+              }
               if (!json.ok) {
                 this.setState((state) => ({
                   compileMessages: `${state.compileMessages}${json.message}\\n`,
