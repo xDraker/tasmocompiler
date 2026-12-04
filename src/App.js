@@ -201,6 +201,32 @@ class App extends Component {
     }
   };
 
+  testDiagnosticSize = async () => {
+    this.setState({ diagnosticRunning: true, diagnosticPostResult: 'Probando tamaños con JSON neutro...' });
+    const results = [];
+    try {
+      for (const size of [1024, 2048, 4096, 4274, 4521]) {
+        const overhead = new Blob([JSON.stringify({ probe: '' })]).size;
+        const body = JSON.stringify({ probe: 'a'.repeat(size - overhead) });
+        try {
+          const res = await fetch('/api/v1/diagnostic-post', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+          await res.text();
+          results.push(new Blob([body]).size + ' bytes | HTTP ' + res.status + ' | ' + (res.headers.get('content-type') || '') + ' | CF-Ray: ' + (res.headers.get('cf-ray') || 'no disponible'));
+          if (!res.ok) {
+            results.push('Prueba detenida ante respuesta no exitosa.');
+            break;
+          }
+        } catch (error) {
+          results.push(size + ' bytes: ' + error.message);
+          break;
+        }
+        this.setState({ diagnosticPostResult: results.join('\n\n') });
+      }
+    } finally {
+      this.setState({ diagnosticRunning: false, diagnosticPostResult: results.join('\n\n') });
+    }
+  };
+
   handleCompile = (data) => {
     const uri = '/api/v1/compile';
 
@@ -329,6 +355,9 @@ class App extends Component {
                   </button>
                   <button type='button' disabled={this.state.diagnosticRunning || compiling} onClick={this.testDiagnosticReal}>
                     Ejecutar fase 3 (solo datos ficticios)
+                  </button>
+                  <button type='button' disabled={this.state.diagnosticRunning || compiling} onClick={this.testDiagnosticSize}>
+                    Ejecutar fase 4 (control de tamaño)
                   </button>
                   {this.state.diagnosticPostResult && (
                     <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: '12px' }}>
