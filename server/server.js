@@ -15,11 +15,17 @@ const { compileCode } = require('./compile/compile');
 const { tasmotaRepo, userPlatformioOverrideIni, userConfigOvewrite, tasmotaMinimalBinary } = require('./config/config');
 
 const staticPath = path.join(__dirname, '../build');
-let clientWSSocket;
-
+// Single build workspace: retain a bounded log and final result across reconnects.
+let build = null;
+const MAX_LOG = 512 * 1024;
+const snapshot = () => build && ({ id: build.id, running: build.running, log: build.log, result: build.result });
 io.on('connection', (socket) => {
-  clientWSSocket = socket;
-  socket.emit('message', 'Welcome stranger!\n');
+  socket.on('compile:subscribe', (id) => {
+    if (build && build.id === id) {
+      socket.join(id);
+      socket.emit('compile:state', snapshot());
+    }
+  });
 });
 
 app.use(bodyParser.json());
@@ -96,9 +102,30 @@ app.post('/api/v1/compile', (req, res) => {
   if (_.isEmpty(req.body) || !requiredKeys.every((e) => e in req.body)) {
     res.status(400).send({ ok: false, message: 'Wrong JSON data passed.' });
   } else {
-    debug(JSON.stringify(req.body, undefined, 2));
+    const id = req.body.buildId;
+    if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) {
+      return res.status(400).send({ ok: false, message: 'Invalid build ID.' });
+    }
+    if (build && build.id === id) return res.send({ ok: true });
+    if (build && build.running) return res.status(409).send({ ok: false, message: 'A compilation is already running.' });
+    build = { id, running: true, log: '', result: null };
+    const current = build;
+    const emitter = {
+      emit(event, value) {
+        if (event === 'message') current.log = (current.log + String(value)).slice(-MAX_LOG);
+        if (event === 'finished') {
+          current.running = false;
+          current.result = { ok: value.ok === true };
+        }
+        io.to(id).emit('compile:state', snapshot());
+      },
+    };
+    debug('Compilation accepted');
     res.send({ ok: true });
-    compileCode(clientWSSocket, req.body);
+    compileCode(emitter, req.body).catch((error) => {
+      emitter.emit('message', error.message);
+      emitter.emit('finished', { ok: false });
+    });
   }
 });
 
