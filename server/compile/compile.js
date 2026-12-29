@@ -121,9 +121,34 @@ const getFeaturePlatformioEntries = (data) => {
   return platformioEntries;
 };
 
+const applyWebAjaxTimeout = async (socket, customParams) => {
+  const directives = (customParams || '').split(/\r?\n/).filter(
+    (line) => /^\s*#\s*define\s+TASMOTA_WEB_AJAX_TIMEOUT_MS\b/.test(line),
+  );
+  if (!directives.length) return;
+  const match = directives.length === 1 &&
+    directives[0].match(/^\s*#\s*define\s+TASMOTA_WEB_AJAX_TIMEOUT_MS\s+(\d+)\s*$/);
+  const timeout = match ? Number(match[1]) : NaN;
+  if (!Number.isInteger(timeout) || timeout < 20000 || timeout > 180000) {
+    throw new Error('TASMOTA_WEB_AJAX_TIMEOUT_MS must be defined once as an integer from 20000 to 180000.');
+  }
+
+  const file = path.join(tasmotaRepo, 'tasmota', 'html_uncompressed', 'HTTP_SCRIPT_ROOT_NO_WEB_DISPLAY.h');
+  const source = await fs.readFile(file, 'utf8');
+  const original = 'ft=setTimeout(la,2e4);';
+  if (source.split(original).length !== 2) {
+    throw new Error('Cannot apply AJAX timeout: expected exactly one original timer in ' + file);
+  }
+  const patched = source.replace(original, 'ft=setTimeout(la,' + timeout + ');')
+    .replace('// 20s failure timeout', '// Custom AJAX failure timeout');
+  await fs.writeFile(file, patched);
+  socket.emit('message', 'Custom AJAX timeout: ' + timeout + ' ms (NO_WEB_DISPLAY)\n');
+};
+
 const prepareFiles = async (socket, data) => {
   const { network, features, version, customParams } = data;
   await switchToBranch(data.version.tasmotaVersion);
+  await applyWebAjaxTimeout(socket, customParams);
 
   // user_config_override.h file
   const userDefinesNetwork = createUserDefines(network);
